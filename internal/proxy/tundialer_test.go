@@ -82,10 +82,10 @@ func TestTunDialer(t *testing.T) {
 // UDP flows (HTTP/3, games, calls) are spread over the links like TCP
 // connections: open ones count as load while they move data. DNS lookups do not.
 func TestUDPFlowsAreSpread(t *testing.T) {
-	a, b := links.New("a", net.IPv4(127, 0, 0, 1)), links.New("b", net.IPv4(127, 0, 0, 2))
+	a, b := links.New("a", net.IPv4(127, 0, 0, 1)), links.New("b", net.IPv4(127, 0, 0, 1)) // macOS has no 127.0.0.2
 	s := &Server{Pool: links.PoolOf(a, b), BusyWindow: 300 * time.Millisecond}
 	d := TunDialer{S: s}
-	us, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}) // receives, never answers
+	us, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestUDPFlowsAreSpread(t *testing.T) {
 		t.Errorf("20 UDP flows over two equal links: %d and %d, want about 10 each", na, nb)
 	}
 
-	// idle flows are not load; one that moves data again is
+	// idle flows are not load; one that sends or receives again is
 	time.Sleep(400 * time.Millisecond)
 	if n := a.Busy(s.busyWindow()) + b.Busy(s.busyWindow()); n != 0 {
 		t.Errorf("%d idle flows still count as busy", n)
@@ -124,6 +124,15 @@ func TestUDPFlowsAreSpread(t *testing.T) {
 	flows[0].WriteTo([]byte("x"), us.LocalAddr())
 	if n := flows[0].link.Busy(s.busyWindow()); n != 1 {
 		t.Errorf("a flow that sends counts as %d, want 1", n)
+	}
+	time.Sleep(400 * time.Millisecond)
+	us.WriteTo([]byte("y"), flows[1].LocalAddr())
+	flows[1].SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := flows[1].ReadFrom(make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if n := flows[1].link.Busy(s.busyWindow()); n != 1 {
+		t.Errorf("a flow that receives counts as %d, want 1", n)
 	}
 
 	for _, f := range flows {
