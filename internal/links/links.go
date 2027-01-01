@@ -5,6 +5,7 @@ package links
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -224,20 +225,27 @@ func (c *countingConn) Close() error {
 	return c.Conn.Close()
 }
 
-// CloseStalled closes the link's connections that received nothing for idle,
-// and returns how many. It is used when the link stopped working: without it
+// CloseStalled closes the link's connections and UDP flows that received nothing
+// for idle, and returns how many. It is used when the link stopped working: without it
 // the applications would wait on those connections until Windows gives up
-// (minutes); closed, they reconnect at once, over a link that works.
+// (minutes); closed, they reconnect at once, over a link that works. A UDP flow
+// would stay as long as the application sends (a game, a call); once closed, the
+// next datagrams open a new one.
 //
 // Connections that still receive data are left alone, so a link wrongly
 // reported dead (a firewall that only blocks the check) keeps its traffic.
 func (l *Link) CloseStalled(idle time.Duration) int {
 	cut := time.Now().Add(-idle).UnixNano()
-	var stalled []*countingConn
+	var stalled []io.Closer
 	l.connsMu.Lock()
 	for c := range l.conns {
 		if c.lastRx.Load() <= cut {
 			stalled = append(stalled, c)
+		}
+	}
+	for f := range l.flows {
+		if f.lastRx.Load() <= cut {
+			stalled = append(stalled, f.conn)
 		}
 	}
 	l.connsMu.Unlock()
@@ -286,13 +294,16 @@ func (l *Link) LatencyMs() int64 { return l.latency.Load() }
 // Flow is an open UDP flow, counted in the load of its link like a connection.
 type Flow struct {
 	link   *Link
+	conn   io.Closer
 	lastIO atomic.Int64 // unix nanoseconds of the last datagram (or of the opening)
+	lastRx atomic.Int64 // unix nanoseconds of the last one received (or of the opening)
 }
 
-// OpenFlow counts one more UDP flow on the link, until Close.
-func (l *Link) OpenFlow() *Flow {
-	f := &Flow{link: l}
-	f.Touch()
+// OpenFlow counts one more UDP flow on the link, until Close. conn is its
+// socket, closed by CloseStalled; closing it must call Close.
+func (l *Link) OpenFlow(conn io.Closer) *Flow {
+	f := &Flow{link: l, conn: conn}
+	f.Received()
 	l.connsMu.Lock()
 	if l.flows == nil {
 		l.flows = map[*Flow]struct{}{}
@@ -303,8 +314,15 @@ func (l *Link) OpenFlow() *Flow {
 	return f
 }
 
-// Touch records that the flow just moved data.
-func (f *Flow) Touch() { f.lastIO.Store(time.Now().UnixNano()) }
+// Sent records that the flow just sent data.
+func (f *Flow) Sent() { f.lastIO.Store(time.Now().UnixNano()) }
+
+// Received records that the flow just received data.
+func (f *Flow) Received() {
+	now := time.Now().UnixNano()
+	f.lastIO.Store(now)
+	f.lastRx.Store(now)
+}
 
 // Close stops counting the flow. It must be called once.
 func (f *Flow) Close() {

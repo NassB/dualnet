@@ -194,7 +194,7 @@ If a program stays offline until you restart it, it was set to dualnet's proxy (
 - Without a server in between, **a single connection** (one video stream, one online game) cannot use two links at once: the gain comes from apps that open several connections (downloads, game launchers, browsing).
 - IPv6 is not used in transparent mode.
 - Per-application statistics and rules work in transparent mode only: in proxy mode dualnet cannot tell which program a connection comes from.
-- An already open connection cannot move to another link: if its link drops it ends, and the application reconnects over the remaining links.
+- An already open connection cannot move to another link: if its link drops it ends, and the application reconnects over the remaining links. The same goes for the UDP flows of a game or a call (transparent mode): what the application sends next leaves over another link, from another IP address.
 
 ## Development
 

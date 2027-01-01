@@ -81,7 +81,7 @@ func (d TunDialer) DialUDP(md *M.Metadata) (net.PacketConn, error) {
 	}
 	c := &countingPacketConn{PacketConn: pc, link: l, app: st}
 	if !isDNSPort(port) { // a lookup is one tiny exchange: counting it would push real traffic off the link
-		c.flow = l.OpenFlow()
+		c.flow = l.OpenFlow(c)
 	}
 	return c, nil
 }
@@ -156,8 +156,8 @@ type countingPacketConn struct {
 func (c *countingPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, a, err := c.PacketConn.ReadFrom(p)
 	c.link.BytesIn.Add(int64(n))
-	if c.flow != nil && n > 0 {
-		c.flow.Touch()
+	if c.flow != nil && (err == nil || n > 0) { // an empty datagram is valid: a keepalive
+		c.flow.Received()
 	}
 	c.link.Throttle(n)
 	if c.app != nil && n > 0 {
@@ -173,8 +173,8 @@ func (c *countingPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 	}
 	n, err := c.PacketConn.WriteTo(p, a)
 	c.link.BytesOut.Add(int64(n))
-	if c.flow != nil && n > 0 {
-		c.flow.Touch()
+	if c.flow != nil && err == nil {
+		c.flow.Sent()
 	}
 	if c.app != nil && n > 0 {
 		c.app.addTx(n)

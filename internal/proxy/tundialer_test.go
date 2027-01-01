@@ -9,6 +9,10 @@ import (
 
 	"github.com/NassB/dualnet/internal/links"
 	M "github.com/xjasonlyu/tun2socks/v2/metadata"
+	"github.com/xjasonlyu/tun2socks/v2/tunnel"
+	"github.com/xjasonlyu/tun2socks/v2/tunnel/statistic"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
 func TestTunDialer(t *testing.T) {
@@ -141,5 +145,104 @@ func TestUDPFlowsAreSpread(t *testing.T) {
 	}
 	if a.Busy(time.Minute)+b.Busy(time.Minute) != 0 || a.Active.Load() != 0 || b.Active.Load() != 0 {
 		t.Error("closed flows are still counted")
+	}
+}
+
+// capturedUDP stands for a UDP flow captured from an application (the network
+// stack's side of it); closed tells when the tunnel lets it go.
+type capturedUDP struct {
+	*net.UDPConn
+	id     stack.TransportEndpointID
+	closed chan struct{}
+}
+
+func (c *capturedUDP) ID() *stack.TransportEndpointID { return &c.id }
+func (c *capturedUDP) Close() error {
+	close(c.closed)
+	return c.UDPConn.Close()
+}
+
+// When a link stops working, a UDP flow that receives nothing on it is closed:
+// otherwise a game or a call that keeps sending would stay on the dead link. The
+// tunnel then lets the captured flow go, and the application's next datagrams
+// open a new one, over another link. A flow that still receives is kept.
+func TestStalledUDPFlowLeavesDeadLink(t *testing.T) {
+	lo := net.IPv4(127, 0, 0, 1)
+	listen := func() *net.UDPConn {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: lo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	server, app := listen(), listen()
+	dst := server.LocalAddr().(*net.UDPAddr)
+	md := &M.Metadata{Network: M.UDP, DstIP: dst.AddrPort().Addr(), DstPort: uint16(dst.Port)}
+
+	a, b := links.New("a", lo), links.New("b", lo)
+	b.SetHealthy(false) // every flow starts on a
+	d := TunDialer{S: &Server{Pool: links.PoolOf(a, b)}}
+
+	// a flow that receives
+	alive, err := d.DialUDP(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alive.Close()
+
+	// a flow that only sends, through the real tunnel
+	tun := tunnel.New(d, statistic.DefaultManager)
+	tun.ProcessAsync()
+	defer tun.Close()
+	stackSide, err := net.DialUDP("udp4", &net.UDPAddr{IP: lo}, app.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := &capturedUDP{UDPConn: stackSide, closed: make(chan struct{}), id: stack.TransportEndpointID{
+		LocalAddress: tcpip.AddrFrom4([4]byte{127, 0, 0, 1}), LocalPort: uint16(dst.Port),
+		RemoteAddress: tcpip.AddrFrom4([4]byte{127, 0, 0, 1}), RemotePort: 1,
+	}}
+	tun.HandleUDP(flow)
+	send := func() { app.WriteTo([]byte("x"), stackSide.LocalAddr()) }
+	send()
+	server.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := server.ReadFrom(make([]byte, 16)); err != nil {
+		t.Fatal("the flow does not reach the server:", err)
+	}
+
+	// the link dies; one flow still receives, the other keeps sending
+	a.SetHealthy(false)
+	b.SetHealthy(true)
+	time.Sleep(300 * time.Millisecond)
+	send()
+	server.WriteTo(nil, alive.LocalAddr()) // an empty datagram (a keepalive) counts too
+	alive.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := alive.ReadFrom(make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.CloseStalled(200 * time.Millisecond); n != 1 {
+		t.Errorf("%d flows closed, want only the one that receives nothing", n)
+	}
+	if _, err := alive.WriteTo([]byte("x"), dst); err != nil {
+		t.Error("a flow that receives must be kept:", err)
+	}
+	send()
+	select {
+	case <-flow.closed:
+	case <-time.After(2 * time.Second):
+		t.Error("the application's flow is still tied to the dead link")
+	}
+	if n := a.Active.Load(); n != 1 {
+		t.Errorf("%d flows counted on the dead link, want 1", n)
+	}
+
+	next, err := d.DialUDP(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if l := next.(*countingPacketConn).link; l != b {
+		t.Errorf("the next flow uses link %s, want b", l.Name)
 	}
 }
