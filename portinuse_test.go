@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -154,16 +155,34 @@ func TestBusyPortUndoesNothing(t *testing.T) {
 	}
 }
 
+// An address this PC does not have: no other program is to blame.
+func TestAddressNotAvailable(t *testing.T) {
+	ln, err := listenPort("192.0.2.1:8090", false) // reserved for documentation
+	if err == nil {
+		ln.Close()
+		t.Skip("this system opens addresses it does not have")
+	}
+	var pe *portError
+	if !errors.As(err, &pe) {
+		t.Fatalf("listenPort: %v, want a portError", err)
+	}
+	for _, msg := range []string{pe.message(false), pe.message(true)} {
+		if !strings.Contains(msg, pe.err.Error()) || strings.Contains(msg, "program") {
+			t.Errorf("message: %q", msg)
+		}
+	}
+}
+
 func TestPortMessage(t *testing.T) {
 	known := &portError{addr: "127.0.0.1:1080", owner: "ssh.exe", err: errors.New("bind: in use")}
-	unknown := &portError{addr: "127.0.0.1:1080", ui: true, err: errors.New("bind: forbidden")}
+	unknown := &portError{addr: "127.0.0.1:1080", ui: true, err: syscall.Errno(10013)}
 	for _, c := range []struct{ got, want string }{
 		{known.message(false), "its proxy, 127.0.0.1:1080, is already used by ssh.exe"},
 		{known.message(true), "son proxy, 127.0.0.1:1080, est déjà utilisée par ssh.exe"},
 		{unknown.message(false), "its interface, 127.0.0.1:1080, is not available"},
 		{unknown.message(true), "son interface, 127.0.0.1:1080, n'est pas disponible"},
-		{unknown.message(false), "bind: forbidden"},
-		{unknown.message(true), "bind: forbidden"},
+		{unknown.message(false), unknown.err.Error()},
+		{unknown.message(true), unknown.err.Error()},
 	} {
 		if !strings.Contains(c.got, c.want) {
 			t.Errorf("%q does not say %q", c.got, c.want)

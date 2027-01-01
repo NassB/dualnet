@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"syscall"
 	"time"
 
 	"github.com/NassB/dualnet/internal/procinfo"
@@ -23,6 +24,14 @@ type portError struct {
 	err   error
 }
 
+// busy reports whether the port may be held by another program, rather than the
+// address being wrong or missing on this PC.
+func (e *portError) busy() bool {
+	return errors.Is(e.err, syscall.EADDRINUSE) ||
+		errors.Is(e.err, syscall.Errno(10048)) || // Windows: WSAEADDRINUSE
+		errors.Is(e.err, syscall.Errno(10013)) // Windows: WSAEACCES, held for exclusive use or reserved
+}
+
 func (e *portError) Error() string { return e.message(false) }
 func (e *portError) Unwrap() error { return e.err }
 
@@ -35,6 +44,10 @@ func (e *portError) message(french bool) string {
 	switch {
 	case e.both: // only possible with the command line's options, which are in English
 		return fmt.Sprintf("dualnet cannot start: its interface and its proxy cannot both use %s. Give -listen and -proxy different addresses.", e.addr)
+	case e.owner == "" && !e.busy() && french:
+		return fmt.Sprintf("dualnet ne peut pas démarrer : %v", e.err)
+	case e.owner == "" && !e.busy():
+		return fmt.Sprintf("dualnet cannot start: %v", e.err)
 	case french && e.owner != "":
 		return fmt.Sprintf("dualnet ne peut pas démarrer : l'adresse de son %s, %s, est déjà utilisée par %s.\n\nFermez ce programme, puis relancez dualnet.", what, e.addr, e.owner)
 	case french:
@@ -53,7 +66,7 @@ func listenPort(addr string, ui bool) (net.Listener, error) {
 		return ln, nil
 	}
 	e := &portError{addr: addr, ui: ui, err: err}
-	if a, err := net.ResolveTCPAddr("tcp", addr); err == nil {
+	if a, err := net.ResolveTCPAddr("tcp", addr); err == nil && e.busy() {
 		ap := a.AddrPort()
 		e.owner = procinfo.Listener(ap.Addr(), ap.Port())
 	}
