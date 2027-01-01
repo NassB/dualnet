@@ -189,18 +189,18 @@ func claimFree(dir, name, url string) (out string, release func(), err error) {
 	return "", nil, fmt.Errorf("no free file name for %s in %s", name, dir)
 }
 
-// taken reports whether writing out would replace a file, or the unfinished
-// file of a URL other than url.
+// taken reports whether downloading url to out would replace a file: out
+// itself, or one of its working files unless they are an earlier run's of url.
 func taken(out, url string) bool {
-	if _, err := os.Lstat(out); err == nil {
+	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
+	if exists(out) {
 		return true
 	}
-	if _, err := os.Lstat(out + partSuffix); err != nil {
-		return false
+	if b, err := os.ReadFile(out + stateSuffix); err == nil {
+		var st state
+		return json.Unmarshal(b, &st) != nil || st.URL != url
 	}
-	var st state
-	b, err := os.ReadFile(out + stateSuffix)
-	return err != nil || json.Unmarshal(b, &st) != nil || st.URL != url
+	return exists(out+partSuffix) || exists(out+stateSuffix) || exists(out+stateSuffix+".tmp")
 }
 
 func claim(out string) (release func(), err error) {

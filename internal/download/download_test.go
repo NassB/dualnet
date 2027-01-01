@@ -173,6 +173,32 @@ func TestFinishedFileIsNotReplaced(t *testing.T) {
 	}
 }
 
+// A finished file can itself be called like the working files of another
+// download: it must not be used as such.
+func TestFinishedFileNamedLikeAWorkingFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader([]byte("new")))
+	}))
+	defer srv.Close()
+	ls := []*links.Link{links.New("lo", net.IPv4(127, 0, 0, 1))}
+	for _, sfx := range []string{partSuffix, stateSuffix, stateSuffix + ".tmp"} {
+		dir := t.TempDir()
+		old := filepath.Join(dir, "report.bin"+sfx)
+		if err := os.WriteFile(old, []byte(`{"mine": true}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Run(context.Background(), ls, Options{URL: srv.URL + "/report.bin", OutDir: dir, ChunkSize: 1 << 20, WorkersPerLnk: 1, Quiet: true}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(old); string(got) != `{"mine": true}` {
+			t.Errorf("report.bin%s: %q (%v)", sfx, got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(dir, "report (2).bin")); string(got) != "new" {
+			t.Errorf("with report.bin%s, report (2).bin: %q (%v)", sfx, got, err)
+		}
+	}
+}
+
 // An interrupted download keeps its .part when another address with the same
 // file name is downloaded meanwhile, and starting its address again continues it.
 // The server of "/plain/" gives no validator: that download cannot be continued,
