@@ -214,9 +214,17 @@ type uiApp struct {
 // startUI starts the link pool, proxy, transparent mode (if asked), history and
 // the web server's listener. cleanup is set to undo it all on exit.
 func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
-	ln, err := net.Listen("tcp", cfg.listen)
+	ln, err := listenPort(cfg.listen, true)
 	if err != nil {
 		return nil, err
+	}
+	// Opened before anything else starts: if the port is taken, nothing is to be undone.
+	var proxyLn net.Listener
+	if cfg.proxyAddr != "" {
+		if proxyLn, err = listenPort(cfg.proxyAddr, false); err != nil {
+			ln.Close()
+			return nil, err
+		}
 	}
 	restoreStale()
 	if cfg.proxyAddr != "" {
@@ -226,8 +234,8 @@ func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
 	proxyAddrInUse = cfg.proxyAddr
 	st := store.Open(store.DefaultDir())
 	p := &proxy.Server{Pool: pool, Sticky: cfg.sticky, Rules: st.RuleLinks, AppLimit: st.RuleLimit, AppUpLimit: st.RuleUpLimit, Overflow: st.IsOverflow, DomainRule: st.DomainRuleLink}
-	if cfg.proxyAddr != "" {
-		go func() { check(p.ListenAndServe(cfg.proxyAddr)) }()
+	if proxyLn != nil {
+		go func() { check(p.Serve(proxyLn)) }()
 	}
 	for _, l := range pool.All() {
 		st.ApplyLimit(l)

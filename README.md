@@ -176,6 +176,15 @@ If a program stays offline until you restart it, it was set to dualnet's proxy (
 
 </details>
 
+## dualnet says one of its addresses is already used?
+
+<details>
+<summary>Show details</summary>
+
+dualnet's proxy uses `127.0.0.1:1080`, a port that SSH tunnels and other proxies also like, and its interface uses `127.0.0.1:8090`. The message names the program that holds the port when Windows tells: close it and start dualnet again. To keep both, start dualnet from an administrator PowerShell with other addresses: `.\dualnet.exe ui -sticky 0 -transparent -proxy 127.0.0.1:1081 -listen 127.0.0.1:8091`.
+
+</details>
+
 ## Transparent mode: details
 
 <details>

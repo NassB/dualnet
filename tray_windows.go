@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -73,9 +73,10 @@ func runTray(ctx context.Context, hidden bool) {
 	}
 	exe, _ := os.Executable()
 	app, err := startUI(ctx, cfg)
+	var portErr *portError
 	// Restarted after an update: the previous instance may need a moment to let go
-	// of the address.
-	for end := time.Now().Add(20 * time.Second); err != nil && os.Getenv(restartEnv) != "" && strings.Contains(err.Error(), "bind") && time.Now().Before(end); {
+	// of the addresses.
+	for end := time.Now().Add(20 * time.Second); err != nil && os.Getenv(restartEnv) != "" && errors.As(err, &portErr) && time.Now().Before(end); {
 		time.Sleep(500 * time.Millisecond)
 		app, err = startUI(ctx, cfg)
 	}
@@ -83,10 +84,15 @@ func runTray(ctx context.Context, hidden bool) {
 		update.RemoveOld(exe) // the program an update replaced
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), "bind") {
-			// Already running: ask it to show its window (its UI is the window).
+		if alreadyRunning(err) { // ask it to show its window (its UI is the window)
 			showExisting()
 			return
+		}
+		if errors.As(err, &portErr) { // another program has the port
+			log.Printf("not started: %v", portErr.err)
+			messageBox("dualnet", portErr.message(windowsFrench))
+			restoreStale()
+			os.Exit(1)
 		}
 		messageBox("dualnet", tr("Could not start:", "Démarrage impossible :")+"\n"+err.Error())
 		shutdown(1)
