@@ -144,3 +144,38 @@ func TestAppForBurst(t *testing.T) {
 		t.Fatalf("%d of %d connections not identified", bad, n)
 	}
 }
+
+func TestListener(t *testing.T) {
+	lo, lan := netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("192.168.1.20")
+	every := netip.IPv4Unspecified()
+	rows := []row{{every, 1080, 1}, {lo, 1080, 2}, {every, 8090, 3}, {lan, 9000, 4}}
+	for _, c := range []struct {
+		ip   netip.Addr
+		port uint16
+		want uint32 // 0 = nobody
+	}{
+		{lo, 1080, 2}, // the exact address first
+		{lo, 8090, 3}, // a listener on every address is in the way too
+		{lo, 9000, 0}, // another address is not
+		{every, 9000, 4},
+		{netip.Addr{}, 9000, 4}, // ":9000"
+		{netip.AddrFrom16(lo.As16()), 1080, 2},
+		{lo, 7000, 0},
+		{netip.IPv6Loopback(), 8090, 0}, // the rows are IPv4 listeners: not the ones in the way
+	} {
+		if pid, ok := listenerPID(rows, c.ip, c.port); pid != c.want || ok != (c.want != 0) {
+			t.Errorf("listener on %v port %d: %d, %v; want %d", c.ip, c.port, pid, ok, c.want)
+		}
+	}
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	exe, _ := os.Executable()
+	ap := netip.MustParseAddrPort(ln.Addr().String())
+	if got := Listener(ap.Addr(), ap.Port()); got != filepath.Base(exe) {
+		t.Errorf("Listener = %q, want %q", got, filepath.Base(exe))
+	}
+}

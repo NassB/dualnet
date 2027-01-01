@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -214,7 +215,8 @@ type uiApp struct {
 // startUI starts the link pool, proxy, transparent mode (if asked), history and
 // the web server's listener. cleanup is set to undo it all on exit.
 func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
-	ln, err := net.Listen("tcp", cfg.listen)
+	// Opened before anything else starts: if a port is taken, nothing is to be undone.
+	ln, proxyLn, err := listenBoth(cfg.listen, cfg.proxyAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -226,8 +228,8 @@ func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
 	proxyAddrInUse = cfg.proxyAddr
 	st := store.Open(store.DefaultDir())
 	p := &proxy.Server{Pool: pool, Sticky: cfg.sticky, Rules: st.RuleLinks, AppLimit: st.RuleLimit, AppUpLimit: st.RuleUpLimit, Overflow: st.IsOverflow, DomainRule: st.DomainRuleLink}
-	if cfg.proxyAddr != "" {
-		go func() { check(p.ListenAndServe(cfg.proxyAddr)) }()
+	if proxyLn != nil {
+		go func() { check(p.Serve(proxyLn)) }()
 	}
 	for _, l := range pool.All() {
 		st.ApplyLimit(l)
@@ -360,8 +362,12 @@ var cleanup = func() {}
 func check(err error) {
 	if err != nil {
 		log.Println("Error:", err)
-		cleanup()
-		sysproxy.Disable()
+		// A busy port: nothing was started, and the Windows proxy may belong to
+		// the dualnet that already runs.
+		if pe := (*portError)(nil); !errors.As(err, &pe) {
+			cleanup()
+			sysproxy.Disable()
+		}
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}

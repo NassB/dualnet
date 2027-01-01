@@ -24,6 +24,7 @@ var (
 
 const (
 	afInet                = 2
+	tcpTableOwnerPidList  = 3 // listening sockets only
 	tcpTableOwnerPidAll   = 5
 	udpTableOwnerPid      = 1
 	errInsufficientBuffer = 122
@@ -163,4 +164,31 @@ func AppFor(proto string, ip netip.Addr, port uint16) string {
 		return ""
 	}
 	return exeName(pid)
+}
+
+// Listener returns the executable name of the program that listens on TCP
+// ip:port, so that nobody else can, or "" when unknown.
+func Listener(ip netip.Addr, port uint16) string {
+	pid, ok := listenerPID(readTable(procTCP, tcpTableOwnerPidList, 24, 4, 8, 20), ip, port)
+	if !ok || pid == 0 {
+		return ""
+	}
+	return exeName(pid)
+}
+
+// listenerPID finds the listener on ip:port itself, else the one on every
+// address (0.0.0.0). When ip is itself every address, any listener on port is in
+// the way.
+func listenerPID(rows []row, ip netip.Addr, port uint16) (uint32, bool) {
+	ip = ip.Unmap()
+	if ip.IsUnspecified() {
+		ip = netip.Addr{}
+	}
+	if ip.Is6() {
+		return 0, false // the table only has IPv4 listeners
+	}
+	if pid, ok := find(rows, ip, port, false); ok {
+		return pid, true
+	}
+	return find(rows, netip.IPv4Unspecified(), port, false)
 }

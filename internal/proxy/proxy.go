@@ -94,11 +94,17 @@ func (s *Server) init() {
 }
 
 func (s *Server) ListenAndServe(addr string) error {
-	s.init()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
+	return s.Serve(ln)
+}
+
+// Serve is ListenAndServe on an address that is already open.
+func (s *Server) Serve(ln net.Listener) error {
+	s.init()
+	addr := ln.Addr()
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && !s.authRequired() && len(s.Allow) == 0 {
 		log.Printf("WARNING: proxy %s is reachable from the network and has no authentication and no allow-list", addr)
 	}
