@@ -33,6 +33,7 @@ type Link struct {
 
 	connsMu sync.Mutex
 	conns   map[*countingConn]struct{} // open connections, to tell busy from idle
+	flows   map[*Flow]struct{}         // the same for UDP
 	lim     ratelimit.Bucket
 
 	BytesIn  atomic.Int64
@@ -282,8 +283,39 @@ func (l *Link) SetOverBudget(v bool) { l.overBudget.Store(v) }
 // checks (0 = unknown).
 func (l *Link) LatencyMs() int64 { return l.latency.Load() }
 
-// Busy counts the open connections that moved data within the last `within`
-// (new connections count as busy). Idle ones (apps keeping a socket open) do
+// Flow is an open UDP flow, counted in the load of its link like a connection.
+type Flow struct {
+	link   *Link
+	lastIO atomic.Int64 // unix nanoseconds of the last datagram (or of the opening)
+}
+
+// OpenFlow counts one more UDP flow on the link, until Close.
+func (l *Link) OpenFlow() *Flow {
+	f := &Flow{link: l}
+	f.Touch()
+	l.connsMu.Lock()
+	if l.flows == nil {
+		l.flows = map[*Flow]struct{}{}
+	}
+	l.flows[f] = struct{}{}
+	l.connsMu.Unlock()
+	l.Active.Add(1)
+	return f
+}
+
+// Touch records that the flow just moved data.
+func (f *Flow) Touch() { f.lastIO.Store(time.Now().UnixNano()) }
+
+// Close stops counting the flow. It must be called once.
+func (f *Flow) Close() {
+	f.link.connsMu.Lock()
+	delete(f.link.flows, f)
+	f.link.connsMu.Unlock()
+	f.link.Active.Add(-1)
+}
+
+// Busy counts the open connections and UDP flows that moved data within the last
+// `within` (new ones count as busy). Idle ones (apps keeping a socket open) do
 // not make a link look loaded.
 func (l *Link) Busy(within time.Duration) int {
 	cut := time.Now().Add(-within).UnixNano()
@@ -292,6 +324,11 @@ func (l *Link) Busy(within time.Duration) int {
 	n := 0
 	for c := range l.conns {
 		if c.lastIO.Load() >= cut {
+			n++
+		}
+	}
+	for f := range l.flows {
+		if f.lastIO.Load() >= cut {
 			n++
 		}
 	}

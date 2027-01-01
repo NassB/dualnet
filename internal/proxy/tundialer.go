@@ -66,7 +66,8 @@ func (d TunDialer) DialUDP(md *M.Metadata) (net.PacketConn, error) {
 		return nil, errIPv6
 	}
 	app, st := d.app(md)
-	order := d.S.order(ip.String(), strconv.Itoa(int(md.DstPort)), app)
+	port := strconv.Itoa(int(md.DstPort))
+	order := d.S.order(ip.String(), port, app)
 	if len(order) == 0 {
 		return nil, errNoLink
 	}
@@ -78,7 +79,11 @@ func (d TunDialer) DialUDP(md *M.Metadata) (net.PacketConn, error) {
 	if st != nil {
 		st.opened()
 	}
-	return &countingPacketConn{PacketConn: pc, link: l, app: st}, nil
+	c := &countingPacketConn{PacketConn: pc, link: l, app: st}
+	if !isDNSPort(port) { // a lookup is one tiny exchange: counting it would push real traffic off the link
+		c.flow = l.OpenFlow()
+	}
+	return c, nil
 }
 
 // activeConn keeps the link's (and the application's) open-connection count
@@ -143,6 +148,7 @@ func (c *activeConn) Close() error {
 type countingPacketConn struct {
 	net.PacketConn
 	link *links.Link
+	flow *links.Flow // its place in the link's load (nil = not counted: DNS)
 	app  *AppStats
 	once sync.Once
 }
@@ -150,6 +156,9 @@ type countingPacketConn struct {
 func (c *countingPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, a, err := c.PacketConn.ReadFrom(p)
 	c.link.BytesIn.Add(int64(n))
+	if c.flow != nil && n > 0 {
+		c.flow.Touch()
+	}
 	c.link.Throttle(n)
 	if c.app != nil && n > 0 {
 		c.app.addRx(c.link.Name, n)
@@ -164,6 +173,9 @@ func (c *countingPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 	}
 	n, err := c.PacketConn.WriteTo(p, a)
 	c.link.BytesOut.Add(int64(n))
+	if c.flow != nil && n > 0 {
+		c.flow.Touch()
+	}
 	if c.app != nil && n > 0 {
 		c.app.addTx(n)
 	}
@@ -172,6 +184,9 @@ func (c *countingPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 
 func (c *countingPacketConn) Close() error {
 	c.once.Do(func() {
+		if c.flow != nil {
+			c.flow.Close()
+		}
 		if c.app != nil {
 			c.app.closed()
 		}
