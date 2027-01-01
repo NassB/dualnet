@@ -19,7 +19,8 @@ import (
 // already written are saved next to it (<name>.part.json). Starting the same
 // URL again continues from there, provided the server still offers the same
 // file: same size and same validator (ETag or Last-Modified). Without a
-// validator nothing proves the file did not change, so it starts over.
+// validator nothing proves the file did not change, so it starts over; the
+// state file is written all the same, to tell which URL the .part belongs to.
 
 const (
 	partSuffix  = ".part"
@@ -166,21 +167,40 @@ var (
 // ErrBusy is returned when the output file is already being downloaded.
 var ErrBusy = errors.New("this file is already being downloaded")
 
-// claimFree claims dir/name, or "name (2).ext", "name (3).ext"… when another
-// download is writing that name.
-func claimFree(dir, name string) (out string, release func(), err error) {
+// claimFree claims dir/name for a download of url, or "name (2).ext",
+// "name (3).ext"… when that name is taken: by a running download, a file already
+// there, or the unfinished file of another URL (paused or interrupted).
+func claimFree(dir, name, url string) (out string, release func(), err error) {
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
-	for i := 1; i <= 100; i++ {
+	for i := 1; i <= 1000; i++ {
 		out = filepath.Join(dir, name)
 		if i > 1 {
 			out = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
 		}
-		if release, err = claim(out); err == nil {
+		if release, err = claim(out); err != nil {
+			continue
+		}
+		if !taken(out, url) {
 			return out, release, nil
 		}
+		release()
 	}
-	return "", nil, err
+	return "", nil, fmt.Errorf("no free file name for %s in %s", name, dir)
+}
+
+// taken reports whether writing out would replace a file, or the unfinished
+// file of a URL other than url.
+func taken(out, url string) bool {
+	if _, err := os.Lstat(out); err == nil {
+		return true
+	}
+	if _, err := os.Lstat(out + partSuffix); err != nil {
+		return false
+	}
+	var st state
+	b, err := os.ReadFile(out + stateSuffix)
+	return err != nil || json.Unmarshal(b, &st) != nil || st.URL != url
 }
 
 func claim(out string) (release func(), err error) {

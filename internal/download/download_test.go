@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,7 +115,7 @@ func TestClaimFree(t *testing.T) {
 	dir := t.TempDir()
 	var outs []string
 	for i := 0; i < 3; i++ {
-		out, release, err := claimFree(dir, "a.tar.gz")
+		out, release, err := claimFree(dir, "a.tar.gz", "http://host/a.tar.gz")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,5 +149,137 @@ func TestRunLimit(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(out); !bytes.Equal(got, data) {
 		t.Fatal("content differs")
+	}
+}
+
+// Two addresses whose files have the same name, one after the other: the
+// finished file of the first must stay as it is.
+func TestFinishedFileIsNotReplaced(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader([]byte("content of "+r.URL.Path)))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ls := []*links.Link{links.New("lo", net.IPv4(127, 0, 0, 1))}
+	for _, p := range []string{"/a/setup.bin", "/b/setup.bin"} {
+		if err := Run(context.Background(), ls, Options{URL: srv.URL + p, OutDir: dir, ChunkSize: 1 << 20, WorkersPerLnk: 1, Quiet: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"setup.bin": "content of /a/setup.bin", "setup (2).bin": "content of /b/setup.bin"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); string(got) != want {
+			t.Errorf("%s: %q (%v), want %q", name, got, err, want)
+		}
+	}
+}
+
+// An interrupted download keeps its .part when another address with the same
+// file name is downloaded meanwhile, and starting its address again continues it.
+// The server of "/plain/" gives no validator: that download cannot be continued,
+// but its name is still taken.
+func TestPartialFileIsNotReplaced(t *testing.T) {
+	for _, kind := range []string{"/etag/", "/plain/"} {
+		t.Run(kind[1:len(kind)-1], func(t *testing.T) {
+			long := make([]byte, 6<<20)
+			rand.Read(long)
+			var delay atomic.Int64
+			delay.Store(int64(10 * time.Millisecond))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/other/x.bin" {
+					http.ServeContent(w, r, "", time.Time{}, bytes.NewReader([]byte("other")))
+					return
+				}
+				if kind == "/etag/" {
+					w.Header().Set("ETag", `"v1"`)
+				}
+				http.ServeContent(slowResp{w, time.Duration(delay.Load())}, r, "", time.Time{}, bytes.NewReader(long))
+			}))
+			defer srv.Close()
+			dir := t.TempDir()
+			ls := []*links.Link{links.New("lo", net.IPv4(127, 0, 0, 1))}
+			run := func(ctx context.Context, path string, st *Stats) error {
+				return Run(ctx, ls, Options{URL: srv.URL + path, OutDir: dir, ChunkSize: 1 << 20, WorkersPerLnk: 2, Quiet: true, Stats: st})
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+			err := run(ctx, kind+"x.bin", nil)
+			cancel()
+			if err == nil {
+				t.Fatal("the first run should have been interrupted")
+			}
+			part := filepath.Join(dir, "x.bin"+partSuffix)
+			before, err := os.ReadFile(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := run(context.Background(), "/other/x.bin", nil); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, "x (2).bin")); string(got) != "other" {
+				t.Errorf("x (2).bin: %q (%v)", got, err)
+			}
+			if after, err := os.ReadFile(part); !bytes.Equal(after, before) {
+				t.Fatalf("the partial file changed (%v)", err)
+			}
+
+			delay.Store(0)
+			var st Stats
+			if err := run(context.Background(), kind+"x.bin", &st); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, "x.bin")); !bytes.Equal(got, long) {
+				t.Errorf("x.bin: %d bytes, wrong content (%v)", len(got), err)
+			}
+			if resumed := st.Resumed() > 0; resumed != (kind == "/etag/") {
+				t.Errorf("resumed %d bytes", st.Resumed())
+			}
+			if es, _ := os.ReadDir(dir); len(es) != 2 {
+				t.Errorf("left in the folder: %v", es)
+			}
+		})
+	}
+}
+
+// A server without range requests that answers the first request, then fails:
+// its error page must not be saved as the finished file.
+func TestSingleLinkRefusesErrorPage(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) > 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		w.Write([]byte("<html>whatever</html>"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	ls := []*links.Link{links.New("lo", net.IPv4(127, 0, 0, 1))}
+	if err := Run(context.Background(), ls, Options{URL: srv.URL + "/f.bin", OutDir: dir, ChunkSize: 1 << 20, WorkersPerLnk: 1, Quiet: true}); err == nil {
+		t.Error("an HTTP 503 was reported as a finished download")
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "f.bin")); err == nil {
+		t.Errorf("saved as f.bin: %q", got)
+	}
+}
+
+// A server without range requests is read over one link only: the next one is
+// used when the first cannot connect.
+func TestSingleLinkFailover(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("hello")) }))
+	defer srv.Close()
+	ls := []*links.Link{
+		links.New("dead", net.IPv4(192, 0, 2, 1)), // not an address of this PC: connecting fails
+		links.New("lo", net.IPv4(127, 0, 0, 1)),
+	}
+	out := filepath.Join(t.TempDir(), "f.bin")
+	var st Stats
+	if err := Run(context.Background(), ls, Options{URL: srv.URL, Output: out, ChunkSize: 1 << 20, WorkersPerLnk: 1, Quiet: true, Stats: &st}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "hello" {
+		t.Errorf("content %q", got)
+	}
+	if _, _, per := st.Snapshot(); per[0] != 0 || per[1] != 5 {
+		t.Errorf("bytes per link: %v", per)
 	}
 }
