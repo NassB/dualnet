@@ -215,17 +215,10 @@ type uiApp struct {
 // startUI starts the link pool, proxy, transparent mode (if asked), history and
 // the web server's listener. cleanup is set to undo it all on exit.
 func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
-	ln, err := listenPort(cfg.listen, true)
+	// Opened before anything else starts: if a port is taken, nothing is to be undone.
+	ln, proxyLn, err := listenBoth(cfg.listen, cfg.proxyAddr)
 	if err != nil {
 		return nil, err
-	}
-	// Opened before anything else starts: if the port is taken, nothing is to be undone.
-	var proxyLn net.Listener
-	if cfg.proxyAddr != "" {
-		if proxyLn, err = listenPort(cfg.proxyAddr, false); err != nil {
-			ln.Close()
-			return nil, err
-		}
 	}
 	restoreStale()
 	if cfg.proxyAddr != "" {

@@ -184,6 +184,9 @@ func listenerPID(rows []row, ip netip.Addr, port uint16) (uint32, bool) {
 	if ip.IsUnspecified() {
 		ip = netip.Addr{}
 	}
+	if ip.Is6() {
+		return 0, false // the table only has IPv4 listeners
+	}
 	if pid, ok := find(rows, ip, port, false); ok {
 		return pid, true
 	}

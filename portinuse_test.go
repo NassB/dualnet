@@ -66,6 +66,21 @@ func TestProxyPortInUse(t *testing.T) {
 	listenTest(t, uiAddr).Close()
 }
 
+// The interface and the proxy are given the same address: no program is to be
+// closed, the options are to be changed.
+func TestSameAddressTwice(t *testing.T) {
+	t.Setenv("DUALNET_DATA", t.TempDir())
+	free := listenTest(t, "127.0.0.1:0")
+	addr := free.Addr().String()
+	free.Close()
+	_, err := startUI(context.Background(), uiConfig{listen: addr, proxyAddr: addr, dir: t.TempDir()})
+	var pe *portError
+	if !errors.As(err, &pe) || !strings.Contains(err.Error(), "-listen and -proxy") || strings.Contains(err.Error(), "Close that program") {
+		t.Errorf("startUI: %v", err)
+	}
+	listenTest(t, addr).Close()
+}
+
 // The interface's port is taken: only a dualnet that answers there means
 // "already running"; any other program is named in the message.
 func TestInterfacePortInUse(t *testing.T) {
@@ -76,7 +91,7 @@ func TestInterfacePortInUse(t *testing.T) {
 	defer starting.Close()
 	time.AfterFunc(time.Second, func() { http.Serve(starting, (&ui.Server{Pool: links.PoolOf()}).Handler()) })
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("<html><title>Another server</title>not dualnet</html>"))
+		w.Write([]byte("<html><title>Another server</title>not <title>dualnet</title></html>"))
 	}))
 	defer web.Close()
 	toDualnet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

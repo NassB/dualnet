@@ -19,6 +19,7 @@ type portError struct {
 	addr  string
 	ui    bool   // the interface's address, otherwise the proxy's
 	owner string // the program using the port ("" = not known)
+	both  bool   // the interface and the proxy were given this same address
 	err   error
 }
 
@@ -32,6 +33,8 @@ func (e *portError) message(french bool) string {
 		what = "interface"
 	}
 	switch {
+	case e.both: // only possible with the command line's options, which are in English
+		return fmt.Sprintf("dualnet cannot start: its interface and its proxy cannot both use %s. Give -listen and -proxy different addresses.", e.addr)
 	case french && e.owner != "":
 		return fmt.Sprintf("dualnet ne peut pas démarrer : l'adresse de son %s, %s, est déjà utilisée par %s.\n\nFermez ce programme, puis relancez dualnet.", what, e.addr, e.owner)
 	case french:
@@ -57,6 +60,27 @@ func listenPort(addr string, ui bool) (net.Listener, error) {
 	return nil, e
 }
 
+// listenBoth opens the addresses of the interface and of the proxy ("" = no
+// proxy, nil listener), or none of them.
+func listenBoth(uiAddr, proxyAddr string) (uiLn, proxyLn net.Listener, err error) {
+	if uiLn, err = listenPort(uiAddr, true); err != nil || proxyAddr == "" {
+		return uiLn, nil, err
+	}
+	if proxyLn, err = listenPort(proxyAddr, false); err == nil {
+		return uiLn, proxyLn, nil
+	}
+	uiLn.Close()
+	// Free now that the interface let go of the same port? Then it was in the way.
+	_, uiPort, _ := net.SplitHostPort(uiAddr)
+	if _, port, _ := net.SplitHostPort(proxyAddr); port == uiPort {
+		if ln, e := net.Listen("tcp", proxyAddr); e == nil {
+			ln.Close()
+			err = &portError{addr: proxyAddr, both: true, err: err}
+		}
+	}
+	return nil, nil, err
+}
+
 // alreadyRunning reports whether starting failed because another dualnet runs:
 // the interface's address is taken, and it is dualnet's page that answers there.
 func alreadyRunning(err error) bool {
@@ -78,5 +102,6 @@ func alreadyRunning(err error) bool {
 		return false
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return bytes.Contains(head, []byte("<title>dualnet</title>")) // the same in every version
+	_, title, _ := bytes.Cut(head, []byte("<title>"))
+	return bytes.HasPrefix(title, []byte("dualnet</title>")) // the same in every version
 }

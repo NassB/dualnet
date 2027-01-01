@@ -161,6 +161,7 @@ func TestListener(t *testing.T) {
 		{netip.Addr{}, 9000, 4}, // ":9000"
 		{netip.AddrFrom16(lo.As16()), 1080, 2},
 		{lo, 7000, 0},
+		{netip.IPv6Loopback(), 8090, 0}, // the rows are IPv4 listeners: not the ones in the way
 	} {
 		if pid, ok := listenerPID(rows, c.ip, c.port); pid != c.want || ok != (c.want != 0) {
 			t.Errorf("listener on %v port %d: %d, %v; want %d", c.ip, c.port, pid, ok, c.want)
