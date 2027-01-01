@@ -253,12 +253,12 @@ func Run(ctx context.Context, ls []*links.Link, opts Options) error {
 	}
 	var release func()
 	if opts.Output == "" {
-		// Another download (of another link) may be writing the same name:
-		// take "name (2).ext" and so on rather than failing.
+		// The name may be taken, by a finished file or by another download:
+		// take "name (2).ext" and so on rather than replacing it.
 		if opts.Name != "" {
 			name = opts.Name
 		}
-		opts.Output, release, err = claimFree(opts.OutDir, safeName(name))
+		opts.Output, release, err = claimFree(opts.OutDir, safeName(name), opts.URL)
 	} else {
 		release, err = claim(opts.Output)
 	}
@@ -278,14 +278,23 @@ func Run(ctx context.Context, ls []*links.Link, opts Options) error {
 		if err != nil {
 			return err
 		}
-		err = single(ctx, clients[0], opts.URL, f, &perLink[0], opts.Limit)
+		saveState(opts.Output, state{URL: opts.URL, Size: max(size, 0)}) // whose .part this is, see claimFree
+		used := 0
+		for i, c := range clients { // the next link only if this one gave nothing: the file cannot be continued
+			used = i
+			err = single(ctx, c, opts.URL, f, &perLink[i], opts.Limit)
+			if err == nil || perLink[i].Load() > 0 || ctx.Err() != nil {
+				break
+			}
+		}
 		f.Close()
 		if err != nil {
 			return err
 		}
 		if opts.Stats != nil && size <= 0 { // the size is only known now
-			opts.Stats.set(opts.Output, perLink[0].Load(), 0, perLink)
+			opts.Stats.set(opts.Output, perLink[used].Load(), 0, perLink)
 		}
+		os.Remove(opts.Output + stateSuffix)
 		return os.Rename(part, opts.Output)
 	}
 	// What an interrupted run left, if the server still offers the same file.
@@ -316,10 +325,9 @@ func Run(ctx context.Context, ls []*links.Link, opts Options) error {
 	defer cancel()
 	sc := newSched(size, opts.ChunkSize, len(ls), have)
 	save := func() {
-		if valid != "" {
-			saveState(opts.Output, state{URL: opts.URL, Size: size, Validator: valid, Done: sc.written()})
-		}
+		saveState(opts.Output, state{URL: opts.URL, Size: size, Validator: valid, Done: sc.written()})
 	}
+	save() // from the start: it also tells whose .part this is, see claimFree
 	saved := make(chan struct{})
 	go func() { // remember regularly what is on disk, to resume after a crash too
 		defer close(saved)
@@ -559,6 +567,9 @@ func single(ctx context.Context, c *http.Client, rawURL string, f *os.File, got 
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("HTTP %s", resp.Status) // the body is an error page, not the file
+	}
 	_, err = io.Copy(countWriter{f, got}, limitReader{resp.Body, lim})
 	return err
 }
