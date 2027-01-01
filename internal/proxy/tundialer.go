@@ -156,7 +156,7 @@ type countingPacketConn struct {
 func (c *countingPacketConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	n, a, err := c.PacketConn.ReadFrom(p)
 	c.link.BytesIn.Add(int64(n))
-	if c.flow != nil && n > 0 {
+	if c.flow != nil && (err == nil || n > 0) { // an empty datagram is valid: a keepalive
 		c.flow.Received()
 	}
 	c.link.Throttle(n)
@@ -173,7 +173,7 @@ func (c *countingPacketConn) WriteTo(p []byte, a net.Addr) (int, error) {
 	}
 	n, err := c.PacketConn.WriteTo(p, a)
 	c.link.BytesOut.Add(int64(n))
-	if c.flow != nil && n > 0 {
+	if c.flow != nil && err == nil {
 		c.flow.Sent()
 	}
 	if c.app != nil && n > 0 {

@@ -216,7 +216,7 @@ func TestStalledUDPFlowLeavesDeadLink(t *testing.T) {
 	b.SetHealthy(true)
 	time.Sleep(300 * time.Millisecond)
 	send()
-	server.WriteTo([]byte("y"), alive.LocalAddr())
+	server.WriteTo(nil, alive.LocalAddr()) // an empty datagram (a keepalive) counts too
 	alive.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, _, err := alive.ReadFrom(make([]byte, 16)); err != nil {
 		t.Fatal(err)
