@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,7 +79,11 @@ func TestInterfacePortInUse(t *testing.T) {
 		w.Write([]byte("<html><title>Another server</title>not dualnet</html>"))
 	}))
 	defer web.Close()
-	toDualnet := httptest.NewServer(http.RedirectHandler(running.URL, http.StatusFound))
+	toDualnet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", running.URL)
+		w.WriteHeader(http.StatusFound)
+		w.Write([]byte("<title>dualnet</title>"))
+	}))
 	defer toDualnet.Close()
 	raw := listenTest(t, "127.0.0.1:0") // not a web server
 	defer raw.Close()
@@ -108,6 +114,28 @@ func TestInterfacePortInUse(t *testing.T) {
 	}
 	if alreadyRunning(errors.New("bind: something else")) {
 		t.Error("any other error is not a running dualnet")
+	}
+}
+
+// A start that fails on a busy port has changed nothing: it must not undo
+// anything either, as the Windows proxy may belong to a dualnet that runs.
+func TestBusyPortUndoesNothing(t *testing.T) {
+	if kind := os.Getenv("DUALNET_TEST_CHECK"); kind != "" {
+		cleanup = func() { fmt.Println("undone") }
+		err := errors.New("something else")
+		if kind == "port" {
+			err = &portError{addr: "127.0.0.1:1080", err: err}
+		}
+		check(err)
+		return
+	}
+	for kind, want := range map[string]bool{"port": false, "other": true} {
+		c := exec.Command(os.Args[0], "-test.run=^TestBusyPortUndoesNothing$")
+		c.Env = append(os.Environ(), "DUALNET_TEST_CHECK="+kind, "APPDATA="+t.TempDir()) // no proxy backup there
+		out, err := c.CombinedOutput()
+		if got := strings.Contains(string(out), "undone"); got != want || err == nil {
+			t.Errorf("%s error: undone %v, want %v (%v)\n%s", kind, got, want, err, out)
+		}
 	}
 }
 

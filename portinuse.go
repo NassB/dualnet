@@ -52,7 +52,7 @@ func listenPort(addr string, ui bool) (net.Listener, error) {
 	e := &portError{addr: addr, ui: ui, err: err}
 	if a, err := net.ResolveTCPAddr("tcp", addr); err == nil {
 		ap := a.AddrPort()
-		e.owner = procinfo.AppFor("tcp", ap.Addr(), ap.Port())
+		e.owner = procinfo.Listener(ap.Addr(), ap.Port())
 	}
 	return nil, e
 }
@@ -74,6 +74,9 @@ func alreadyRunning(err error) bool {
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	return bytes.Contains(head, []byte("<title>dualnet</title>")) // the same in every version
 }

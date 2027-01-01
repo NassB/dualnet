@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -368,8 +369,12 @@ var cleanup = func() {}
 func check(err error) {
 	if err != nil {
 		log.Println("Error:", err)
-		cleanup()
-		sysproxy.Disable()
+		// A busy port: nothing was started, and the Windows proxy may belong to
+		// the dualnet that already runs.
+		if pe := (*portError)(nil); !errors.As(err, &pe) {
+			cleanup()
+			sysproxy.Disable()
+		}
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}

@@ -88,10 +88,9 @@ func runTray(ctx context.Context, hidden bool) {
 			showExisting()
 			return
 		}
-		if errors.As(err, &portErr) { // another program has the port
+		if errors.As(err, &portErr) { // another program has the port; nothing was started, so nothing to undo
 			log.Printf("not started: %v", portErr.err)
 			messageBox("dualnet", portErr.message(windowsFrench))
-			restoreStale()
 			os.Exit(1)
 		}
 		messageBox("dualnet", tr("Could not start:", "Démarrage impossible :")+"\n"+err.Error())
