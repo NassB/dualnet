@@ -24,9 +24,10 @@ import (
 
 type Server struct {
 	Pool *links.Pool
-	// Sticky keeps a destination host on the same link for this long, so sites
-	// that dislike IP changes (logins, banks) keep seeing one IP.
-	Sticky time.Duration
+	// Sticky returns how long a destination host stays on the same link after its
+	// last connection, so sites that dislike IP changes (logins, banks) keep
+	// seeing one IP; 0 or nil = every connection is spread. It may change at any time.
+	Sticky func() time.Duration
 	// BusyWindow: connections idle longer than this do not count as load (default 10 s).
 	BusyWindow time.Duration
 	// Rules returns the links an application is restricted to (transparent mode);
@@ -169,16 +170,17 @@ func (s *Server) pick(host string) []*links.Link {
 	if len(up) == 0 {
 		return nil
 	}
+	keep := s.stickyFor()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	use := s.allowedNow(up)
 	var first *links.Link
-	if e, ok := s.sticky[host]; ok && time.Since(e.seen) < s.Sticky && e.link.Usable() && contains(use, e.link) {
+	if e, ok := s.sticky[host]; ok && time.Since(e.seen) < keep && e.link.Usable() && contains(use, e.link) {
 		first = e.link
 	} else {
 		first = s.bestLink(use)
 	}
-	if s.Sticky > 0 {
+	if keep > 0 {
 		s.sticky[host] = stickyEntry{first, time.Now()}
 	}
 	order := []*links.Link{first}
@@ -193,6 +195,13 @@ func (s *Server) pick(host string) []*links.Link {
 		}
 	}
 	return order
+}
+
+func (s *Server) stickyFor() time.Duration {
+	if s.Sticky == nil {
+		return 0
+	}
+	return s.Sticky()
 }
 
 // bestLink returns the link with the best score; among the links within 10 % of
@@ -487,8 +496,9 @@ func (s *Server) stats() {
 			parts = append(parts, fmt.Sprintf("%s: %.1f Mb/s (capacity ~%.0f), %d conn, %d active", l.Name, r, s.rate[l], l.Active.Load(), l.Busy(10*time.Second)))
 		}
 		s.evalOverflow(curRates)
+		keep := s.stickyFor()
 		for h, e := range s.sticky {
-			if time.Since(e.seen) > s.Sticky {
+			if time.Since(e.seen) > keep {
 				delete(s.sticky, h)
 			}
 		}

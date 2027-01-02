@@ -206,6 +206,10 @@ td.r, th.r { text-align: right; }
 
 /* toast */
 .windows-only[hidden], .power[hidden] { display: none; }
+#stickyRow { flex-wrap: wrap; margin-top: 14px; }
+#stickyRow .txt { flex: 1 1 260px; }
+#sticky { max-width: 100%; }
+#budgetWarnForm { border-top: 1px solid var(--border); padding-top: 14px; } /* its card's first form, not its first .setting */
 #dlDirForm { flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 14px; } /* not the card's first .setting, although its first form */
 #dlDirForm .txt { flex: 1 1 100%; }
 #dlDir { flex: 1 1 260px; min-width: 0; }
@@ -390,6 +394,10 @@ td.r, th.r { text-align: right; }
         <div id="linksCfg"></div>
         <div class="howto" style="margin-top:8px" data-i18n="roleHelp"></div>
         <div class="howto" style="margin-top:8px" data-i18n="speedNote"></div>
+        <div class="setting" id="stickyRow">
+          <div class="txt"><label class="title" for="sticky" data-i18n="stickyTitle"></label><div class="sub" data-i18n="stickySub"></div></div>
+          <select id="sticky"></select>
+        </div>
         <form class="setting" id="budgetWarnForm">
           <label class="txt" for="budgetWarn" data-i18n="budgetWarnLabel"></label>
           <input type="number" id="budgetWarn" min="50" max="99" required>
@@ -1221,6 +1229,7 @@ function renderSettings(snap) {
   $('sysText').textContent = sys.err ? srv(sys.err) : sys.ours ? t('sysOurs') : sys.on ? t('sysOther', { s: sys.server }) : t('sysOff');
   $('sysText').classList.toggle('warn', !sys.ours && sys.on);
   $('proxyAddr').textContent = snap.proxy || t('proxyOff');
+  renderSticky(snap.stickyMinutes || 0);
   if (document.activeElement !== $('budgetWarn') && snap.budgetWarn) $('budgetWarn').value = snap.budgetWarn;
   const domainSel = $('domainLink'), domainKey = snap.links.map(l => l.name).join('\u0000');
   if (domainSel.dataset.key !== domainKey) {
@@ -1243,6 +1252,19 @@ $('sysSw').addEventListener('change', e => post('/api/sysproxy?on=' + (e.target.
 $('simSw').addEventListener('change', e => post('/api/system?do=simultaneous&on=' + (e.target.checked ? 1 : 0)));
 $('autoSw').addEventListener('change', e => post('/api/autostart?on=' + (e.target.checked ? 1 : 0)));
 
+// The usual choices, plus the current one when -sticky set another.
+function renderSticky(now) {
+  const sel = $('sticky'), values = [0, 10, 30, 60, 240];
+  if (document.activeElement === sel && sel.options.length) return;
+  if (!values.includes(now)) values.push(now);
+  values.sort((a, b) => a - b);
+  if (sel.options.length !== values.length || values.some((v, i) => +sel.options[i].value !== v))
+    sel.innerHTML = values.map(v => `<option value="${v}">${esc(v ? t('stickyFor', { t: v % 60 ? v + ' min' : v / 60 + ' h' }) : t('stickyOff'))}</option>`).join('');
+  sel.value = now;
+}
+$('sticky').addEventListener('change', async () => {
+  if (await post('/api/sticky?minutes=' + $('sticky').value)) toast(t('saved'), true);
+});
 $('budgetWarnForm').addEventListener('submit', async e => {
   e.preventDefault();
   if (await post('/api/budgetwarn?percent=' + encodeURIComponent($('budgetWarn').value))) toast(t('saved'), true);

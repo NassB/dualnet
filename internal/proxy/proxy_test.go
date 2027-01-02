@@ -36,7 +36,7 @@ func TestPickFollowsLinkState(t *testing.T) {
 
 	a := links.New("a", net.IPv4(127, 0, 0, 1))
 	b := links.New("b", net.IPv4(127, 0, 0, 2))
-	s := &Server{Pool: links.PoolOf(a, b), Sticky: 0}
+	s := &Server{Pool: links.PoolOf(a, b)}
 
 	count := func(n int) map[string]int {
 		got := map[string]int{}
@@ -272,11 +272,41 @@ func TestDNSUsesLowestPing(t *testing.T) {
 	})
 }
 
+// Sticky can be turned on, off and on again while dualnet runs (Settings).
+func TestStickyChangesLive(t *testing.T) {
+	a := links.New("a", net.IPv4(127, 0, 0, 1))
+	b := links.New("b", net.IPv4(127, 0, 0, 2))
+	var keep time.Duration
+	s := &Server{Pool: links.PoolOf(a, b), Sticky: func() time.Duration { return keep }}
+	s.init()
+	best := func(l, other *links.Link) {
+		s.mu.Lock()
+		s.rate[l], s.rate[other] = 500, 10
+		s.mu.Unlock()
+	}
+	want := func(step string, l *links.Link) {
+		t.Helper()
+		if got := s.pick("site")[0]; got != l {
+			t.Fatalf("%s: picked %s, want %s", step, got.Name, l.Name)
+		}
+	}
+	best(a, b)
+	want("off", a)
+	best(b, a)
+	want("off, the other link is better", b)
+	keep = time.Hour
+	want("just turned on", b)
+	best(a, b)
+	want("on: stays", b)
+	keep = 0
+	want("turned off: applies at once", a)
+}
+
 // A sticky host must not stay on a link that became unusable (over budget, down…).
 func TestStickyIgnoresUnusableLink(t *testing.T) {
 	a := links.New("a", net.IPv4(127, 0, 0, 1))
 	b := links.New("b", net.IPv4(127, 0, 0, 2))
-	s := &Server{Pool: links.PoolOf(a, b), Sticky: time.Hour}
+	s := &Server{Pool: links.PoolOf(a, b), Sticky: func() time.Duration { return time.Hour }}
 	s.init()
 	s.mu.Lock()
 	s.rate[a], s.rate[b] = 500, 10

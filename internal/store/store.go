@@ -58,6 +58,29 @@ type Settings struct {
 	// DownloadDir: folder of the Downloads page; "" = the default (-dir, or
 	// the user's Downloads folder).
 	DownloadDir string `json:"downloadDir,omitempty"`
+	// StickyMinutes: how long a site stays on the same link after its last
+	// connection, 0 = spread every connection; nil = not chosen (-sticky decides).
+	StickyMinutes *int `json:"stickyMinutes,omitempty"`
+}
+
+// Sticky returns how long a site stays on the same link: the time chosen in
+// Settings, otherwise def.
+func (s *Store) Sticky(def time.Duration) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settings.StickyMinutes != nil {
+		def = time.Duration(*s.settings.StickyMinutes) * time.Minute
+	}
+	return max(def, 0)
+}
+
+// SetStickyMinutes saves how long a site stays on the same link (0 = spread
+// every connection).
+func (s *Store) SetStickyMinutes(n int) {
+	s.mu.Lock()
+	s.settings.StickyMinutes = &n
+	s.mu.Unlock()
+	s.Save()
 }
 
 // DownloadDir returns the chosen download folder ("" = the default).

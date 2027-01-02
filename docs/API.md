@@ -34,6 +34,7 @@ curl.exe -X POST -H "X-Dualnet: 1" "http://127.0.0.1:8090/api/transparent?on=1"
 | `POST /api/limit?link=<name>&mbps=<n>` | speed cap of a link (0 = none) |
 | `POST /api/budget?link=<name>&gb=<n>` | monthly budget of a link (0 = none) |
 | `POST /api/budgetwarn?percent=<50-99>` | share of a budget at which dualnet warns |
+| `POST /api/sticky?minutes=<0-1440>` | how long a site stays on the same link after its last connection (0 = spread every connection) |
 | `POST /api/role?link=<name>&mode=normal\|overflow` | how a link is used |
 | `POST /api/rule?app=<exe>&link=<name>` | restrict a program to a link (`link=*ping`: the link with the lowest ping; empty `link` removes the restriction, `all=1` removes the whole rule) |
 | `POST /api/applimit?app=<exe>&mbps=<n>[&dir=up]` | download cap of a program, or its upload cap with `dir=up` (0 = none) |

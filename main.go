@@ -136,7 +136,7 @@ func main() {
 		restoreStale()
 		pool := watchPool(ctx, *ifs)
 		st := store.Open(store.DefaultDir())
-		s := &proxy.Server{Pool: pool, Sticky: *sticky, DomainRule: st.DomainRuleLink}
+		s := &proxy.Server{Pool: pool, Sticky: func() time.Duration { return *sticky }, DomainRule: st.DomainRuleLink}
 		if *auth != "" {
 			user, pass, ok := strings.Cut(*auth, ":")
 			if !ok || user == "" || pass == "" {
@@ -163,7 +163,7 @@ func main() {
 		home, _ := os.UserHomeDir()
 		fs.StringVar(&cfg.dir, "dir", filepath.Join(home, "Downloads"), "download folder")
 		open := fs.Bool("open", true, "open the browser")
-		fs.DurationVar(&cfg.sticky, "sticky", 10*time.Minute, "keep a site on the same link (0 = spread every connection: best for downloads)")
+		fs.DurationVar(&cfg.sticky, "sticky", 10*time.Minute, "keep a site on the same link (0 = spread every connection: best for downloads), until a choice is made in Settings")
 		fs.BoolVar(&cfg.systemProxy, "system-proxy", false, "point the Windows proxy to dualnet at startup (restored on exit)")
 		fs.BoolVar(&cfg.transparent, "transparent", false, "capture all PC traffic with a virtual adapter (administrator)")
 		fs.Parse(os.Args[2:])
@@ -227,7 +227,8 @@ func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
 	pool := watchPool(ctx, cfg.ifs)
 	proxyAddrInUse = cfg.proxyAddr
 	st := store.Open(store.DefaultDir())
-	p := &proxy.Server{Pool: pool, Sticky: cfg.sticky, Rules: st.RuleLinks, AppLimit: st.RuleLimit, AppUpLimit: st.RuleUpLimit, Overflow: st.IsOverflow, DomainRule: st.DomainRuleLink}
+	sticky := func() time.Duration { return st.Sticky(cfg.sticky) }
+	p := &proxy.Server{Pool: pool, Sticky: sticky, Rules: st.RuleLinks, AppLimit: st.RuleLimit, AppUpLimit: st.RuleUpLimit, Overflow: st.IsOverflow, DomainRule: st.DomainRuleLink}
 	if proxyLn != nil {
 		go func() { check(p.Serve(proxyLn)) }()
 	}
@@ -278,7 +279,7 @@ func startUI(ctx context.Context, cfg uiConfig) (*uiApp, error) {
 			return nil, err
 		}
 	}
-	srv := &ui.Server{Pool: pool, ProxyAddr: cfg.proxyAddr, OutDir: cfg.dir, Tun: tun, Store: st, Version: versionLine(), Update: checker, Notify: notifier, Journal: journal, Autostart: autostartHooks(),
+	srv := &ui.Server{Pool: pool, ProxyAddr: cfg.proxyAddr, OutDir: cfg.dir, Sticky: sticky, Tun: tun, Store: st, Version: versionLine(), Update: checker, Notify: notifier, Journal: journal, Autostart: autostartHooks(),
 		OnSettings: func() { st.RememberLimits(pool.All()) }}
 	return &uiApp{
 		url:   "http://" + ln.Addr().String(),

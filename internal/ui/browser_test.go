@@ -242,6 +242,7 @@ func TestDashboardInBrowser(t *testing.T) {
 		Store: st, Tun: &TunControl{}, Version: "vtest (build 1)", ProxyAddr: "127.0.0.1:1080", Journal: &Journal{},
 		Pool:        links.PoolOf(links.New("Wi-Fi", net.IPv4(192, 168, 1, 20)), links.New("Phone", net.IPv4(10, 0, 0, 2))),
 		CurrentSSID: func() string { return "Home Net" },
+		Sticky:      func() time.Duration { return st.Sticky(45 * time.Minute) },
 	}
 	srv.Journal.Add("Phone", "disconnected")
 	ts := httptest.NewServer(srv.Handler())
@@ -285,6 +286,17 @@ func TestDashboardInBrowser(t *testing.T) {
 			time.Sleep(600 * time.Millisecond) // let the page load its data
 			if bad := c.eval(audit); bad != "" {
 				t.Errorf("[%s] page %s: %s", lang, page, bad)
+			}
+		}
+		// Same link for each site: the start value shows although it is not one of
+		// the usual choices, and a choice is saved.
+		if lang == "en" {
+			if !c.waitFor(`document.getElementById('sticky').value === '45' && document.getElementById('sticky').options.length === 6`, 3*time.Second) {
+				t.Errorf("sticky list: %q", c.eval(`document.getElementById('sticky').innerText`))
+			}
+			c.eval(`(() => { const s = document.getElementById('sticky'); s.value = '30'; s.dispatchEvent(new Event('change')); })()`)
+			if !c.waitFor(`document.getElementById('sticky').value === '30' && document.getElementById('sticky').options.length === 5`, 3*time.Second) || st.Sticky(0) != 30*time.Minute {
+				t.Errorf("sticky after choosing 30 min: page %q, saved %v", c.eval(`document.getElementById('sticky').value`), st.Sticky(0))
 			}
 		}
 		// A synthetic drop of text adds its links to the box, once each, without starting anything.
