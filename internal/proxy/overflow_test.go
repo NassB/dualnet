@@ -140,7 +140,7 @@ func TestOverflowAndDNSAndSticky(t *testing.T) {
 		t.Fatalf("DNS order with b in play = %s first, want b (lowest ping)", got[0].Name)
 	}
 	// a site stuck to b while it was in play leaves it when it goes back on standby
-	s.Sticky = time.Hour
+	s.Sticky = func() time.Duration { return time.Hour }
 	s.mu.Lock()
 	s.sticky["site"] = stickyEntry{b, time.Now()}
 	s.mu.Unlock()

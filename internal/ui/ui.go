@@ -37,6 +37,8 @@ type Server struct {
 	Pool      *links.Pool
 	ProxyAddr string
 	OutDir    string
+	// Sticky returns how long a site stays on the same link now (nil = never).
+	Sticky    func() time.Duration
 	Tun       *TunControl
 	Store     *store.Store
 	Version   string
@@ -127,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/limit", s.setLimit)
 	mux.HandleFunc("POST /api/budget", s.setBudget)
 	mux.HandleFunc("POST /api/budgetwarn", s.setBudgetWarn)
+	mux.HandleFunc("POST /api/sticky", s.setSticky)
 	mux.HandleFunc("POST /api/rule", s.setRule)
 	mux.HandleFunc("POST /api/applimit", s.setAppLimit)
 	mux.HandleFunc("GET /api/profiles", s.getProfiles)
@@ -213,6 +216,7 @@ type snapshot struct {
 	Welcomed   bool       `json:"welcomed"`
 	BudgetWarn int        `json:"budgetWarn"`
 	MaxDl      int        `json:"maxDownloads"`
+	Sticky     float64    `json:"stickyMinutes"`
 	Apps       []appView  `json:"apps"`
 	Rules      []ruleView `json:"rules"`
 	Auto       *bool      `json:"autostart,omitempty"` // nil = option not available
@@ -291,6 +295,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				snap.BudgetWarn = s.Store.WarnPercent()
 			}
 			snap.MaxDl = s.maxDownloads()
+			snap.Sticky = s.stickyMinutes()
 			all := s.Pool.All()
 			index := map[*links.Link]int{}
 			for i, l := range all {

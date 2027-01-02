@@ -85,7 +85,7 @@ The interface has four pages:
   - The list is kept when dualnet restarts (`downloads.json` in dualnet's data folder, the last 200 finished downloads): downloads that were running or waiting come back **paused** (nothing starts by itself) and **Resume** continues them from the unfinished file.
   - Two files with the same name are saved as `name.ext` and `name (2).ext`: a finished file, or the unfinished file of another link, is never replaced. Files go to your Downloads folder; choose another one in Settings → Application → *Download folder* (with *Browse…* on Windows);
 - **History**: data per link and per day;
-- **Settings**: transparent mode, Windows proxy, **links** (speed test and how each link is used), keep Wi‑Fi with USB tethering, link preferred by Windows, application rules (link and speed cap), domain rules, **profiles**, budget warning level, start with Windows, notifications, update check, download folder, diagnostics and the installation check.
+- **Settings**: transparent mode, Windows proxy, **links** (speed test, how each link is used, same link for each site), keep Wi‑Fi with USB tethering, link preferred by Windows, application rules (link and speed cap), domain rules, **profiles**, budget warning level, start with Windows, notifications, update check, download folder, diagnostics and the installation check.
 
 ## What dualnet does
 
@@ -99,6 +99,7 @@ The interface has four pages:
 - **Link monitoring**: every 2 s (plugged / unplugged / IP change) plus an internet check every 5 s; a link that stops answering is skipped until it comes back. Ping is shown.
 - **Smarter choice**: links whose score is within 10 % are a tie, broken by the lowest ping; DNS lookups (port 53/853) always use the lowest-ping link.
 - **Speed test per link** (Settings → Links): downloads for about 7 seconds through one link only and tells you its real speed. dualnet uses the result at once to decide how many connections each link gets (a link measured 5 times faster gets 5 times the connections). The test goes through the link, so it counts toward the monthly budget and respects the speed cap.
+- **Same link for each site** (Settings → Links, off by default in the app): a site keeps the link it used until some time (10 minutes to 4 hours) after its last connection. For sites that sign you out when your IP address changes. That site then gets the speed of one link only; the Downloads page still uses them all. In transparent mode a "site" is an IP address, so a site that answers from several addresses can still use several links. A link that goes down or over budget is left at once.
 - **Overflow mode**: mark a link "only when the others are busy" (typically your phone's mobile data). It stays idle, saving its data, until the other links carry 80 % of their capacity; it is released after 5 seconds under 50 %. It stays the failover, serves everything when no other link is usable, and a program restricted to it by a rule still gets it.
 - **Domain rules** (proxy mode): send a domain and its subdomains over one link, for example `streaming.example` on Ethernet. The most specific domain wins; if the link is unavailable, the other links are used. The client must send the hostname to the proxy: a rule cannot match a connection specified only by IP. Transparent mode normally sees destination IPs, not domain names, so domain rules do not generally apply there. Configure rules in Settings (or through the [local API](docs/API.md)). The standalone `proxy` command reads the same saved rules.
 - **Per-link speed cap** (Mb/s), remembered.
@@ -136,7 +137,7 @@ To share dualnet's links with other devices, listen on a non-loopback address an
 
 `dualnet ui` options: `-if "Wi-Fi,Ethernet 2"` (links to use, default: all), `-listen 127.0.0.1:8090` (interface address), `-proxy 127.0.0.1:1080` (proxy address, `""` to disable), `-dir folder` (download folder), `-open=false` (do not open the browser), `-system-proxy`, `-transparent`. `dualnet proxy` takes `-if`, `-listen`, `-sticky`, `-system-proxy`, `-auth` and `-allow`.
 
-`-sticky 10m` (default) keeps a given site on the same link for 10 minutes (useful for sites that watch your IP); `-sticky 0` spreads every connection (best for downloads).
+`-sticky 10m` (default) keeps a given site on the same link for 10 minutes (useful for sites that watch your IP); `-sticky 0` spreads every connection (best for downloads). With `dualnet ui`, a choice made in Settings → Links replaces it, and is remembered.
 
 Add `?lang=en`, `?lang=fr`, `?lang=es` or `?lang=de` (or any other language file) to the interface address to force a language. The notification-area menu and the Windows notifications are in English or French (Windows' language).
 
