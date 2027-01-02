@@ -300,6 +300,8 @@ func TestStickyChangesLive(t *testing.T) {
 	want("on: stays", b)
 	keep = 0
 	want("turned off: applies at once", a)
+	keep = time.Hour
+	want("on again: the link used before is forgotten", a)
 }
 
 // A sticky host must not stay on a link that became unusable (over budget, down…).

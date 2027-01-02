@@ -182,6 +182,8 @@ func (s *Server) pick(host string) []*links.Link {
 	}
 	if keep > 0 {
 		s.sticky[host] = stickyEntry{first, time.Now()}
+	} else { // turned on again, it must not bring back a link used before
+		delete(s.sticky, host)
 	}
 	order := []*links.Link{first}
 	for _, l := range use {
